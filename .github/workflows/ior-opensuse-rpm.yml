@@ -1,0 +1,53 @@
+name: IOR 4.0.0 openSUSE RPM comparison
+on:
+  push:
+    branches: [verify/ior-562-opensuse-rpm]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  rpms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      IOR_TUMBLEWEED_IMAGE: registry.opensuse.org/opensuse/tumbleweed@sha256:65d7630ee340fffc4d99e086481e22888231747b29b99681861aac962c70ab57
+    steps:
+      - name: Check out the comparison scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the release input and freeze the RPM recipes
+        run: |
+          set -eu
+          mkdir results
+          test "$(git rev-parse HEAD^)" = 00570b6ca67f6fe31c2617551826bb169be4539a
+          git fetch --no-tags --depth=1 https://github.com/hpc/ior.git 24705075c725874fb06ec564a325b44e1d17ed78
+          git rev-parse HEAD HEAD^ 24705075c725874fb06ec564a325b44e1d17ed78 > results/commits.txt
+          python3 -I -B validation/prepare.py . prepared | tee results/preparation.log
+          cp prepared/inputs.sha256 results/input-manifest.txt
+      - name: Build the three independent RPM trees
+        run: |
+          docker pull "$IOR_TUMBLEWEED_IMAGE" | tee results/image-pull.log
+          docker image inspect "$IOR_TUMBLEWEED_IMAGE" > results/image.json
+          docker run --rm --platform linux/amd64 \
+            -v "$PWD/prepared:/prepared:ro" \
+            -v "$PWD/validation:/validation:ro" \
+            -v "$PWD/results:/results" \
+            "$IOR_TUMBLEWEED_IMAGE" /bin/bash /validation/build-rpms.sh 2>&1 | tee results/driver.log
+      - name: Preserve commands, results, RPMs and digests
+        if: always()
+        run: |
+          if test -d prepared; then cp -r prepared results/; fi
+          cd results
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - name: Upload the recorded comparison
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ior-opensuse-rpm-comparison
+          path: results/
+          if-no-files-found: error
