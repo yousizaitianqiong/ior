@@ -47,8 +47,21 @@ timeout 25s "${ceph[@]}" auth get-or-create client.iorprobe mon 'allow r' osd 'a
     > "$private/ceph.client.iorprobe.keyring" 2> "$results/auth-errors.log"
 timeout 25s "${ceph[@]}" config generate-minimal-conf > "$config" 2> "$results/config-client-errors.log"
 printf '\n[client.iorprobe]\nkeyring = %s\n' "$private/ceph.client.iorprobe.keyring" >> "$config"
-rados --version > "$results/rados-version.txt"
-timeout 20s rados --id iorprobe --conf "$config" -p ior-pr562-live ls > "$results/empty-pool.txt" 2> "$results/empty-pool-errors.log"
+test -s "$private/ceph.client.iorprobe.keyring"
+test -s "$config"
+{
+    command -v rados
+    readlink -f "$(command -v rados)"
+    snap aliases microceph || true
+    dpkg-query -S /usr/bin/rados
+    stat -c '%a %U %s %n' "$private" "$config" "$private/ceph.client.iorprobe.keyring"
+} > "$results/rados-selection.txt"
+path_exit=0
+timeout 12s rados --id iorprobe --conf "$config" -p ior-pr562-live ls \
+    > "$results/path-rados-pool.txt" 2> "$results/path-rados-errors.log" || path_exit=$?
+printf '%s\n' "$path_exit" > "$results/path-rados-exit.txt"
+/usr/bin/rados --version > "$results/rados-version.txt"
+timeout 20s /usr/bin/rados --id iorprobe --conf "$config" -p ior-pr562-live ls > "$results/empty-pool.txt" 2> "$results/empty-pool-errors.log"
 test ! -s "$results/empty-pool.txt"
 mkdir "$results/objects"
 python3 -I -B validation/live-ceph/compare.py "$RUNNER_TEMP/rank-results" "$RUNNER_TEMP/ior-build/src/ior" \

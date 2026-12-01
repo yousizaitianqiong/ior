@@ -10,7 +10,7 @@ import sys
 
 
 PROBE, IOR, CONFIG, ROOT = (Path(a).resolve() for a in sys.argv[1:])
-RADOS = ["rados", "--id", "iorprobe", "--conf", str(CONFIG), "-p", "ior-pr562-live"]
+RADOS = ["/usr/bin/rados", "--id", "iorprobe", "--conf", str(CONFIG), "-p", "ior-pr562-live"]
 PER_RANK = 2 * 16 * 1024
 TRAILER = bytes(range(256)) * 16
 
