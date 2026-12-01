@@ -1,0 +1,65 @@
+name: IOR RADOS live object comparison
+on:
+  push:
+    branches: [verify/ior-562-live-ceph]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      IOR_CANDIDATE: ea27391d4edc85ffe74bc7887316bcfe95ab5e44
+      IOR_TREE: aea2c74528676043a75d3e5226e7dc8a621c3a6d
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build IOR and its library observer
+        run: |
+          set -euo pipefail
+          mkdir results "$RUNNER_TEMP/ior-src" "$RUNNER_TEMP/ior-build"
+          test "$(git rev-parse "$IOR_CANDIDATE^{tree}")" = "$IOR_TREE"
+          git merge-base --is-ancestor "$IOR_CANDIDATE" HEAD
+          git rev-parse HEAD "$IOR_CANDIDATE" "$IOR_CANDIDATE^{tree}" > results/commits.txt
+          git -c core.autocrlf=false archive --format=tar "$IOR_CANDIDATE" > "$RUNNER_TEMP/ior-source.tar"
+          sha256sum "$RUNNER_TEMP/ior-source.tar" > results/source.sha256
+          cp "$RUNNER_TEMP/ior-source.tar" results/ior-source.tar
+          sha256sum .github/workflows/ior-live-ceph.yml validation/live-ceph/{run.sh,compare.py,rank-results.c} > results/validation.sha256
+          tar -xf "$RUNNER_TEMP/ior-source.tar" -C "$RUNNER_TEMP/ior-src"
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends autoconf automake pkg-config libtool gcc-13 make openmpi-bin libopenmpi-dev librados-dev ceph-common
+          export OMPI_CC=gcc-13
+          dpkg-query -W gcc-13 libopenmpi-dev openmpi-bin librados-dev librados2 ceph-common > results/packages.txt
+          gcc-13 --version > results/compiler.txt
+          mpirun --version > results/mpi.txt
+          (cd "$RUNNER_TEMP/ior-src" && ./bootstrap) > results/bootstrap.log 2>&1
+          (cd "$RUNNER_TEMP/ior-build" && CC=mpicc CFLAGS='-O2 -g -std=gnu17 -Werror=incompatible-pointer-types' "$RUNNER_TEMP/ior-src/configure" --with-rados --with-posix --with-mpiio) > results/configure.log 2>&1
+          make -C "$RUNNER_TEMP/ior-build" -j2 V=1 > results/build.log 2>&1
+          make -C "$RUNNER_TEMP/ior-build" -j2 V=1 check > results/check.log 2>&1
+          cp "$RUNNER_TEMP/ior-build/src/test/test-suite.log" results/
+          mpicc -std=gnu17 -Wall -Wextra -DHAVE_CONFIG_H -I"$RUNNER_TEMP/ior-build/src" -I"$RUNNER_TEMP/ior-src/src" validation/live-ceph/rank-results.c "$RUNNER_TEMP/ior-build/src/libaiori.a" -lrados -lm -o "$RUNNER_TEMP/rank-results"
+          ldd "$RUNNER_TEMP/rank-results" > results/observer-libraries.txt
+          ldd "$RUNNER_TEMP/ior-build/src/ior" > results/ior-libraries.txt
+          grep -Eq 'librados\.so\.2 => /' results/observer-libraries.txt
+      - name: Read and write real Ceph objects with MPI
+        run: bash validation/live-ceph/run.sh
+      - name: Preserve the measured results
+        if: always()
+        run: |
+          mkdir -p results
+          (cd results && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - name: Upload logs and test objects
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ior-live-ceph-results
+          path: results/
+          retention-days: 30
+          if-no-files-found: error
