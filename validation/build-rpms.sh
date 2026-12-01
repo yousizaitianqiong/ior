@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'printf "Validation failed at line %s (exit %s)\n" "$LINENO" "$?" >&2' ERR
 
 out=/results
 export LC_ALL=C
@@ -20,6 +21,7 @@ source "$out/setup-openmpi.sh"
 set -u
 export OMPI_CC=/usr/bin/gcc-15 CC=mpicc
 export OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
+report_flags='-O2 -Wall -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong -funwind-tables -fasynchronous-unwind-tables -fstack-clash-protection -Werror=return-type -flto=auto -g'
 {
     gcc-15 --version
     mpicc --showme:command
@@ -27,6 +29,7 @@ export OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
     printf '' | mpicc -dM -E -x c - | grep -E '^#define (__STDC_VERSION__|__GNUC__|__GNUC_MINOR__) '
     rpm -qf /usr/include/rados/librados.h
     rpm -q librados-devel hdf5-openmpi5-devel openmpi5-devel rpm-build
+    printf 'Package build CFLAGS: %s\n' "$report_flags"
     rpm --eval '%{optflags}'
 } > "$out/toolchain.log" 2>&1
 grep -Fxq '#define __GNUC__ 15' "$out/toolchain.log"
@@ -41,9 +44,11 @@ for variant in packaged unpatched-rados patched-rados; do
     cp /prepared/inputs/ior-{4.0.0.tar.gz,4.0.0-option-c23-fp.patch,rados-backport.patch} "$topdir/SOURCES/"
     cp "/prepared/inputs/$variant/ior.spec" "$topdir/SPECS/ior.spec"
     build_code=0
-    rpmbuild -bb --noclean --define "_topdir $topdir" --define '_smp_mflags -j2' \
+    CFLAGS="$report_flags" rpmbuild -bb --noclean --define "_topdir $topdir" --define '_smp_mflags -j2' \
         "$topdir/SPECS/ior.spec" > "$case_out/rpmbuild.log" 2>&1 || build_code=$?
     printf '%s\t%s\n' "$variant" "$build_code" >> "$out/build-status.tsv"
+    grep -F 'mpicc -DHAVE_CONFIG_H' "$case_out/rpmbuild.log" > "$case_out/compile-commands.log"
+    grep -Fq -- "$report_flags" "$case_out/compile-commands.log"
     mapfile -t config_logs < <(find "$topdir/BUILD" -type f -name config.log -print)
     if [[ ${#config_logs[@]} != 1 ]]; then
         printf '%s: expected one config.log after rpmbuild; found %s\n' "$variant" "${#config_logs[@]}" >&2
@@ -73,9 +78,16 @@ for variant in packaged unpatched-rados patched-rados; do
     ior="$install_dir/usr/bin/ior"
     test -x "$ior"
     ldd "$ior" > "$case_out/ldd.txt"
-    ! grep -q 'not found' "$case_out/ldd.txt"
+    if grep -q 'not found' "$case_out/ldd.txt"; then
+        printf '%s: missing shared library\n' "$variant" >&2
+        exit 1
+    fi
     readelf -d "$ior" > "$case_out/elf-dynamic.txt"
-    "$ior" --help > "$case_out/help.log" 2>&1
+    help_code=0
+    "$ior" --help > "$case_out/help.log" 2>&1 || help_code=$?
+    printf '%s\n' "$help_code" > "$case_out/help-exit.txt"
+    test "$help_code" -eq 1
+    grep -Eq '^Synopsis .*[/]ior$' "$case_out/help.log"
     (cd "$build_dir" && make -j2 check) > "$case_out/check.log" 2>&1
     cp "$build_dir/src/test/test-suite.log" "$case_out/test-suite.log"
     grep -Eq '# PASS:[[:space:]]+2$' "$case_out/test-suite.log"
@@ -96,9 +108,10 @@ for variant in packaged unpatched-rados patched-rados; do
         printf '%s\n' "$rados_code" > "$case_out/rados-argument-exit.txt"
         test "$rados_code" -ne 0
         grep -Fq 'RADOS user must be specified' "$case_out/rados-argument-check.log"
-    else
-        ! grep -Eq 'librados[.]so|API for I/O \[[^]]*RADOS' \
-            "$case_out/ldd.txt" "$case_out/rpm-requires.txt" "$case_out/help.log"
+    elif grep -Eq 'librados[.]so|API for I/O \[[^]]*RADOS' \
+            "$case_out/ldd.txt" "$case_out/rpm-requires.txt" "$case_out/help.log"; then
+        printf '%s: unexpectedly contains the RADOS backend\n' "$variant" >&2
+        exit 1
     fi
 done
 printf '%s\n' 'Checked all three RPM builds, package dependencies, installed binaries, and POSIX controls.'

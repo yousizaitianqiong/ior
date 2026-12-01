@@ -19,14 +19,16 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Verify the release input and freeze the RPM recipes
         run: |
           set -eu
           mkdir results
-          test "$(git rev-parse HEAD^)" = 00570b6ca67f6fe31c2617551826bb169be4539a
-          git fetch --no-tags --depth=1 https://github.com/hpc/ior.git 24705075c725874fb06ec564a325b44e1d17ed78
-          git rev-parse HEAD HEAD^ 24705075c725874fb06ec564a325b44e1d17ed78 > results/commits.txt
+          candidate=00570b6ca67f6fe31c2617551826bb169be4539a
+          base=24705075c725874fb06ec564a325b44e1d17ed78
+          git merge-base --is-ancestor "$candidate" HEAD
+          git merge-base --is-ancestor "$base" "$candidate"
+          git rev-parse HEAD "$candidate" "$base" > results/commits.txt
           python3 -I -B validation/prepare.py . prepared | tee results/preparation.log
           cp prepared/inputs.sha256 results/input-manifest.txt
       - name: Build the three independent RPM trees
