@@ -1,0 +1,15 @@
+diff --git a/src/test/Makefile.am b/src/test/Makefile.am
+index 758d526e631a5993e174ad04815277691a10683b..4e830d1a615d5dc6f58814be272e45d17c0225e9 100755
+--- a/src/test/Makefile.am
++++ b/src/test/Makefile.am
+@@ -1,6 +1,10 @@
+ AM_LDFLAGS = $(extraLDFLAGS)
+ LDADD    = ../libaiori.a $(extraLDADD)
+ 
++if USE_RADOS_AIORI
++LDADD += -lrados
++endif
++
+ # Add test here
+ TESTS = testlib testexample
+ check_PROGRAMS = $(TESTS)

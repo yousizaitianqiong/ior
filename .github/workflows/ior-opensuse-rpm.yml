@@ -31,7 +31,20 @@ jobs:
           git rev-parse HEAD "$candidate" "$base" > results/commits.txt
           python3 -I -B validation/prepare.py . prepared | tee results/preparation.log
           cp prepared/inputs.sha256 results/input-manifest.txt
-      - name: Build the three independent RPM trees
+          printf '%s  %s\n' 951a9a4ac39efa19f4b30dbacffb1aafb6887debb1486abe5faaf668df883688 validation/rados-test-link.patch | sha256sum --strict -c -
+          git archive --format=tar "$candidate" > prepared/pr-source.tar
+          export GIT_INDEX_FILE="$RUNNER_TEMP/ior-link.index"
+          git read-tree "$candidate"
+          git apply --cached --check --whitespace=error validation/rados-test-link.patch
+          git apply --cached --whitespace=error validation/rados-test-link.patch
+          fixed=$(git write-tree)
+          test "$fixed" = aea2c74528676043a75d3e5226e7dc8a621c3a6d
+          test "$(git diff --name-only "$candidate" "$fixed")" = src/test/Makefile.am
+          git archive --format=tar "$fixed" > prepared/fixed-source.tar
+          unset GIT_INDEX_FILE
+          printf '%s\n' "$fixed" > results/candidate-tree.txt
+          (cd prepared && sha256sum pr-source.tar fixed-source.tar > git-sources.sha256)
+      - name: Compare the RADOS test link in three clean source trees
         run: |
           docker pull "$IOR_TUMBLEWEED_IMAGE" | tee results/image-pull.log
           docker image inspect "$IOR_TUMBLEWEED_IMAGE" > results/image.json
@@ -39,7 +52,7 @@ jobs:
             -v "$PWD/prepared:/prepared:ro" \
             -v "$PWD/validation:/validation:ro" \
             -v "$PWD/results:/results" \
-            "$IOR_TUMBLEWEED_IMAGE" /bin/bash /validation/build-rpms.sh 2>&1 | tee results/driver.log
+            "$IOR_TUMBLEWEED_IMAGE" /bin/bash /validation/build-rpms.sh verify-link 2>&1 | tee results/driver.log
       - name: Preserve commands, results, RPMs and digests
         if: always()
         run: |

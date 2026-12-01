@@ -8,7 +8,7 @@ export LC_ALL=C
 (cd /prepared/inputs && sha256sum --strict -c ../inputs.sha256) > "$out/inputs-check.log"
 zypper --non-interactive --gpg-auto-import-keys refresh > "$out/repos.log" 2>&1
 zypper --non-interactive install --no-recommends \
-    gcc gcc15 make rpm-build rpm-config-SUSE binutils diffutils findutils patch tar gzip \
+    gcc gcc15 make autoconf automake rpm-build rpm-config-SUSE binutils diffutils findutils patch tar gzip \
     cpio xz zstd chrpath pkgconf openmpi5-devel openmpi5-macros-devel \
     hdf5-openmpi5-devel librados-devel zlib-devel > "$out/packages.log" 2>&1
 rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n' | sort > "$out/installed-packages.txt"
@@ -34,6 +34,10 @@ report_flags='-O2 -Wall -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-
 } > "$out/toolchain.log" 2>&1
 grep -Fxq '#define __GNUC__ 15' "$out/toolchain.log"
 grep -Fxq '#define __STDC_VERSION__ 202311L' "$out/toolchain.log"
+
+if [[ ${1:-} == verify-link ]]; then
+    exec /bin/bash /validation/verify-link.sh "$report_flags"
+fi
 
 build_parent=$(mktemp -d /tmp/ior-rpm.XXXXXXXX)
 printf 'case\trpmbuild\n' > "$out/build-status.tsv"
